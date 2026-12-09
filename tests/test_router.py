@@ -40,6 +40,13 @@ def test_regex_route_captures_named_groups(router: Router):
     assert router("params2/mike").params == {"User": "mike"}
 
 
+def test_regex_route_allows_unmatched_named_group(router: Router):
+    router.route(re(r"/opt(/(?P<opt>y))?"))("opt")
+
+    assert router("/opt").params == {"opt": None}
+    assert router("/opt/y").params == {"opt": "y"}
+
+
 def test_static_route(router: Router):
     router.route("test.jpg")(True)
 
@@ -82,6 +89,74 @@ def test_plain_route_falls_back_to_dynamic_route(router: Router):
     assert router("/items/foo", "GET").target == "item"
 
 
+def test_dynamic_routes_are_indexed(router: Router):
+    for i in range(50):
+        router.route(f"/api/v1/r{i}/{{id}}/x")(str(i))
+
+    assert router.dynamic_index is not None
+    assert router.dynamic_index["/api/v1/r49"]
+    assert router("/api/v1/r49/42/x").target == "49"
+    assert router("/api/v1/r49/42/x").params == {"id": "42"}
+    with pytest.raises(router.NotFoundError):
+        router("/api/v1/r49")
+
+
+@pytest.mark.parametrize("catch_all_first", [True, False])
+def test_dynamic_index_preserves_registration_order(router: Router, catch_all_first):
+    routes = [("/api/{rest:path}", "catch-all"), ("/api/v1/users/{id}", "user")]
+    for path, target in routes if catch_all_first else reversed(routes):
+        router.route(path)(target)
+    router.route("/filler/{id}")("filler")
+    router.route("/other/{id}")("other")
+
+    expected = "catch-all" if catch_all_first else "user"
+    assert router("/api/v1/users/42").target == expected
+
+
+def test_dynamic_index_is_disabled_by_regex_route(router: Router):
+    router.route(re(r"/x/(?P<id>\d+)"))("regex")
+    for i in range(4):
+        router.route(f"/r{i}/{{id}}")(i)
+
+    assert router.dynamic_index is None
+    assert router("/r3/42").target == 3
+    assert router("/x/42").target == "regex"
+
+
+def test_dynamic_index_is_disabled_by_leading_parameter(router: Router):
+    router.route("/{id}/x")("leading")
+    for i in range(4):
+        router.route(f"/r{i}/{{id}}")(i)
+
+    assert router.dynamic_index is None
+    assert router("/42/x").target == "leading"
+
+
+def test_dynamic_index_is_disabled_by_inline_parameter(router: Router):
+    router.route("/x{id}")("inline")
+    for i in range(4):
+        router.route(f"/r{i}/{{id}}")(i)
+
+    assert router.dynamic_index is None
+    assert router("/x42").target == "inline"
+
+
+def test_dynamic_index_supports_path_and_non_slash_routes(router: Router):
+    for i in range(4):
+        router.route(f"files{i}/{{name:path}}")("file")
+
+    assert router.dynamic_index is not None
+    assert router("files3/a/b").params == {"name": "a/b"}
+
+
+def test_dynamic_index_respects_trim_last_slash(router: Router):
+    for i in range(4):
+        router.route(f"/r{i}/{{id}}")(i)
+    router.trim_last_slash = True
+
+    assert router("/r3/42/").target == 3
+
+
 @pytest.mark.parametrize(
     ("unquote_params", "expected"),
     [(False, "100%25 off.txt"), (True, "100% off.txt")],
@@ -91,6 +166,15 @@ def test_unquote_params(unquote_params, expected):
     router.route("/files/{name}")("file")
 
     assert router("/files/100%25 off.txt").params == {"name": expected}
+
+
+def test_unquote_params_with_mixed_values(router: Router):
+    router.route("/files/{name}/{kind}")("file")
+
+    assert router("/files/100%25 off.txt/txt").params == {
+        "name": "100% off.txt",
+        "kind": "txt",
+    }
 
 
 def test_unknown_path_raises_not_found(trimmed_router: Router):
@@ -173,6 +257,32 @@ def test_match_params_are_immutable(router: Router):
     with pytest.raises(TypeError):
         match.params["id"] = "b"
     assert router("/u/a").params == {"id": "a"}
+
+
+def test_match_attributes_are_read_only(router: Router):
+    router.route("/u/{id}")("u")
+    match = router("/u/a")
+
+    with pytest.raises(AttributeError):
+        match.path = False
+
+
+def test_router_reuses_failed_match(router: Router):
+    router.route("/x")("x")
+
+    assert router.match("/a", "GET") is router.match("/b", "GET")
+
+
+def test_call_and_match_share_the_cache(router: Router):
+    router.route("/x")("x")
+    before = router.match.cache_info()
+
+    router("/x")
+    after_call = router.match.cache_info()
+
+    assert after_call.misses == before.misses + 1
+    router.match("/x", "GET")
+    assert router.match.cache_info().hits == after_call.hits + 1
 
 
 def test_trailing_slash_matters_by_default(router: Router):

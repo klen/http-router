@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping, Pattern
 from urllib.parse import unquote
 
 from .router import Router
-from .utils import identity, parse_path
+from .utils import identity, parse_path, prepare_route_params
 
 if TYPE_CHECKING:
     from .types import THosts, TMethods, TPath, TStr
@@ -18,7 +18,7 @@ class RouteMatch:
         path: Whether the path matched (True/False)
         method: Whether the HTTP method is allowed (True/False)
         target: The callable bound to this route (or ``None``)
-        params: URL parameters captured by the pattern (empty dict if none)
+        params: URL parameters captured by the pattern, or ``None`` for static routes
 
     A ``RouteMatch`` is truthy only when both path and method match.
     """
@@ -37,11 +37,22 @@ class RouteMatch:
         self.target = target
         self.params = params
 
+    def __setattr__(self, name: str, value: Any) -> None:
+        if hasattr(self, name):
+            raise AttributeError(f"{type(self).__name__} is read-only: {name}")  # noqa: TRY003
+        object.__setattr__(self, name, value)
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError(f"{type(self).__name__} is read-only: {name}")  # noqa: TRY003
+
     def __bool__(self):
         return self.path and self.method
 
     def __repr__(self):
         return f"<RouteMatch path:{self.path} method:{self.method} - {self.target}>"
+
+
+NO_MATCH = RouteMatch(False, False)
 
 
 class Route:
@@ -63,6 +74,7 @@ class Route:
         :param hosts: Allowed host(s), compared verbatim. ``None`` means any host.
         :param target: Callable to invoke on match (or ``None``)
         """
+        methods, hosts = prepare_route_params(methods, hosts)
         self.path = path
         self.methods = methods
         self.hosts = hosts
@@ -97,7 +109,7 @@ class DynamicRoute(Route):
     as keyword arguments on ``RouteMatch.params``.
     """
 
-    __slots__ = "hosts", "methods", "params", "path", "pattern", "target", "unquote"
+    __slots__ = "params", "pattern", "unquote"
 
     def __init__(  # noqa: PLR0913
         self, path: TPath, methods: TMethods | None = None, target: Any = None,
@@ -120,7 +132,8 @@ class DynamicRoute(Route):
         """
         if pattern is None:
             path, pattern, params = parse_path(path)
-            assert pattern, "Invalid path"
+            if pattern is None:
+                raise ValueError(f"Invalid dynamic path: {path!r}")  # noqa: TRY003
         self.pattern = pattern
         self.params = params or {}
         self.unquote = unquote
@@ -136,16 +149,19 @@ class DynamicRoute(Route):
         """
         match = self.pattern.match(path)
         if not (match and (not self.hosts or host in self.hosts)):
-            return RouteMatch(False, False)
+            return NO_MATCH
 
-        decode = unquote if self.unquote else identity
         return RouteMatch(
             True,
             not self.methods or (method in self.methods),
             self.target,
             MappingProxyType(
                 {
-                    key: self.params.get(key, identity)(decode(value))
+                    key: None
+                    if value is None
+                    else self.params.get(key, identity)(
+                        value if not self.unquote or "%" not in value else unquote(value),
+                    )
                     for key, value in match.groupdict().items()
                 },
             ),
@@ -158,6 +174,8 @@ class PrefixedRoute(Route):
     Used internally for nested routers (Mount).
     """
 
+    __slots__ = ()
+
     def __init__(self, path: TStr, methods: TMethods | None = None, target: Any = None,
         *, hosts: THosts | None = None,
     ):
@@ -169,7 +187,8 @@ class PrefixedRoute(Route):
         :param target: Callable to invoke on match (usually a sub-router)
         """
         path, pattern, _ = parse_path(path)
-        assert not pattern, "Prefix doesn't support patterns."
+        if pattern:
+            raise ValueError("Prefix doesn't support patterns.")  # noqa: TRY003
 
         super(PrefixedRoute, self).__init__(
             path.rstrip("/"), methods=methods, hosts=hosts, target=target,
@@ -177,8 +196,9 @@ class PrefixedRoute(Route):
 
     def match(self, path: TStr, method: TStr, host: TStr | None = None) -> RouteMatch:
         """Check if the request path starts with this prefix."""
+        prefix_matches = not self.path or path == self.path or path.startswith(self.path + "/")
         return RouteMatch(
-            path.startswith(self.path) and (not self.hosts or host in self.hosts),
+            prefix_matches and (not self.hosts or host in self.hosts),
             not self.methods or (method in self.methods),
             self.target,
         )
@@ -190,6 +210,8 @@ class Mount(PrefixedRoute):
     Combines prefix matching with delegation to the mounted router
     for sub-path resolution.
     """
+
+    __slots__ = ()
 
     def __init__(self, path: TStr, methods: TMethods | None = None, router: Router | None = None,
         *, hosts: THosts | None = None,

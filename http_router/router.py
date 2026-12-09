@@ -11,6 +11,19 @@ from .utils import always_true, identity, parse_path, prepare_route_params
 if TYPE_CHECKING:
     from .types import THostsArg, TMethodsArg, TPath, TStr, TVObj
 
+_DYNAMIC_INDEX_MIN = 4
+
+
+def _dynamic_prefix(path: str) -> str | None:
+    """Return the literal prefix before the first parameter, if it ends a segment."""
+    idx = path.find("{")
+    if idx < 1:
+        return None
+    prefix = path[:idx]
+    if not prefix.endswith("/"):
+        return None
+    return prefix.rstrip("/") or None
+
 
 class Router:
     """Route HTTP queries.
@@ -66,6 +79,7 @@ class Router:
         self.unquote_params = unquote_params
         self.plain: defaultdict[str, list[Route]] = defaultdict(list)
         self.dynamic: list[Route] = []
+        self.dynamic_index: dict[str, list[Route]] | None = {}
 
     def __call__(self, path: TStr, method: TStr = "GET", host: TStr | None = None) -> RouteMatch:
         """Resolve a path+method(+host) to the matched route, or raise an error.
@@ -84,7 +98,9 @@ class Router:
             print(result.target)   # the bound handler
             print(result.params)   # {"id": "42"}
         """
-        match: RouteMatch = self.match(path, method, host)
+        match: RouteMatch = (
+            self.match(path, method) if host is None else self.match(path, method, host)
+        )
         if not match.path:
             raise self.NotFoundError(path, method)
 
@@ -135,11 +151,18 @@ class Router:
         for path in (prefix, *paths):
             route = Mount(path, methods=methods, hosts=hosts, router=self)
             root.dynamic.insert(0, route)
+            if root.dynamic_index is not None:
+                if route.path:
+                    root.dynamic_index.setdefault(route.path, []).insert(0, route)
+                else:
+                    root.dynamic_index = None
 
         return self
 
     @lru_cache(maxsize=1024)  # noqa: B019
-    def match(self, path: TStr, method: TStr, host: TStr | None = None) -> RouteMatch:
+    def match(  # noqa: C901
+        self, path: TStr, method: TStr, host: TStr | None = None,
+    ) -> RouteMatch:
         """Search for a matching route by path, HTTP method and host.
 
         Results are cached (1024 entries).
@@ -151,24 +174,43 @@ class Router:
 
         Returns ``RouteMatch`` with path/method flags set. If no match,
         returns a ``False``-evaluating match object (used for neighbor fallback).
-
-        :raises NotFoundError: If no route matches the path at all
         """
         method = method.upper()
         if self.trim_last_slash:
             path = path.rstrip("/")
 
+        dynamic: list[Route] | None = self.dynamic
+        if self.dynamic_index is not None and len(self.dynamic) >= _DYNAMIC_INDEX_MIN:
+            bucket = None
+            count = 0
+            key = path.rstrip("/")
+            while key:
+                found = self.dynamic_index.get(key)
+                if found is not None:
+                    count += 1
+                    if count > 1:
+                        break
+                    bucket = found
+                idx = key.rfind("/")
+                if idx <= 0:
+                    break
+                key = key[:idx].rstrip("/")
+            if count == 0:
+                dynamic = None
+            elif count == 1 and bucket is not None:
+                dynamic = bucket
+
         route: Route
         match: RouteMatch
         neighbour: RouteMatch | None = None
-        for route in chain(self.plain.get(path, ()), self.dynamic):
+        for route in chain(self.plain.get(path, ()), dynamic or ()):
             match = route.match(path, method, host)
             if match.path:
                 if match.method:
                     return match
                 neighbour = match
 
-        return RouteMatch(path=False, method=False) if neighbour is None else neighbour
+        return NO_MATCH if neighbour is None else neighbour
 
     def bind(
         self,
@@ -216,6 +258,12 @@ class Router:
                     unquote=self.unquote_params,
                 )
                 self.dynamic.append(route)
+                if self.dynamic_index is not None:
+                    prefix = _dynamic_prefix(path) if isinstance(src, str) else None
+                    if prefix is None:
+                        self.dynamic_index = None
+                    else:
+                        self.dynamic_index.setdefault(prefix, []).append(route)
 
             else:
                 route = Route(path, methods=methods, hosts=hosts, target=target)
@@ -263,6 +311,9 @@ class Router:
                 target.__route__(self, *paths, methods=methods, hosts=hosts, **opts)
                 return target
 
+            if not paths:
+                raise self.RouterError("At least one path is required")  # noqa: TRY003
+
             if not self.validator(target):
                 raise self.RouterError("Invalid target: %r" % target)
 
@@ -282,4 +333,4 @@ class Router:
         )
 
 
-from .routes import DynamicRoute, Mount, Route, RouteMatch  # noqa: E402
+from .routes import NO_MATCH, DynamicRoute, Mount, Route, RouteMatch  # noqa: E402

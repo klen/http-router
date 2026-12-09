@@ -4,7 +4,9 @@ from __future__ import annotations
 from re import compile as re
 from typing import TYPE_CHECKING
 
-from http_router.routes import DynamicRoute, Route
+import pytest
+
+from http_router.routes import DynamicRoute, PrefixedRoute, Route
 
 if TYPE_CHECKING:
     from http_router import Router
@@ -43,11 +45,37 @@ def test_dynamic_route_rejects_non_matching_path():
     assert match.params is None
 
 
+def test_dynamic_route_reuses_failed_match():
+    route = DynamicRoute(r"/order/{id:int}", set(), None)
+
+    assert route.match("/nope", "") is route.match("/other", "")
+
+
 def test_dynamic_route_accepts_precompiled_pattern():
     route = DynamicRoute(re("/regex(/opt)?"), set(), None)
 
     assert route.match("/regex", "")
     assert route.match("/regex/opt", "")
+
+
+def test_dynamic_route_rejects_invalid_template():
+    with pytest.raises(ValueError, match="Invalid dynamic path"):
+        DynamicRoute("/order/{id", set(), None)
+
+
+def test_prefixed_route_rejects_patterns():
+    with pytest.raises(ValueError, match="Prefix doesn't support patterns"):
+        PrefixedRoute(re("/api/.*"), set(), None)
+
+
+def test_route_normalizes_string_methods_and_hosts():
+    route = Route("/x", methods="post", hosts="admin.example.com", target="x")
+
+    assert route.methods == {"POST"}
+    assert route.hosts == {"admin.example.com"}
+    assert route.match("/x", "POST", "admin.example.com").path
+    assert not route.match("/x", "POST", "admin").path
+    assert not route.match("/x", "P", "admin.example.com").method
 
 
 def test_custom_route_class(router: Router):

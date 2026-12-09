@@ -56,6 +56,44 @@ def test_nested_router_fallthrough():
     assert root("/api/v2/x").target == "v2"
 
 
+def test_mount_does_not_match_a_sibling_prefix():
+    child = Router()
+    child.route("/x")("x")
+    child.route("x")("x-without-slash")
+    root = Router()
+    root.route("/api")(child)
+
+    assert root("/api/x").target == "x"
+    with pytest.raises(root.NotFoundError):
+        root("/apix")
+
+
+def test_mount_exact_prefix_with_index():
+    child = Router()
+    child.route("/")("index")
+    root = Router()
+    root.route("/api")(child)
+    for i in range(4):
+        root.route(f"/r{i}/{{id}}")(i)
+
+    assert root.dynamic_index is not None
+    assert root("/api").target == "index"
+    assert root("/api/").target == "index"
+
+
+def test_root_mount_disables_dynamic_index():
+    child = Router()
+    child.route("/x")("x")
+    root = Router()
+    root.route("/")(child)
+    for i in range(4):
+        root.route(f"/r{i}/{{id}}")(i)
+
+    assert root.dynamic_index is None
+    assert root("/x").target == "x"
+    assert root("/r3/42").target == 3
+
+
 def test_mount_respects_trim_last_slash():
     sub = Router(trim_last_slash=True)
     sub.route("/u")("u")
