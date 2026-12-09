@@ -7,7 +7,8 @@ cdef class Router:
 
     cdef readonly object plain
     cdef readonly list dynamic
-    cdef readonly object dynamic_index
+    cdef readonly dict dynamic_index
+    cdef public bint index_enabled
 
     cdef public bint trim_last_slash
     cdef public object validator

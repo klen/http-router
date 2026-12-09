@@ -76,7 +76,7 @@ def test_mount_exact_prefix_with_index():
     for i in range(4):
         root.route(f"/r{i}/{{id}}")(i)
 
-    assert root.dynamic_index is not None
+    assert root.index_enabled
     assert root("/api").target == "index"
     assert root("/api/").target == "index"
 
@@ -89,7 +89,7 @@ def test_root_mount_disables_dynamic_index():
     for i in range(4):
         root.route(f"/r{i}/{{id}}")(i)
 
-    assert root.dynamic_index is None
+    assert not root.index_enabled
     assert root("/x").target == "x"
     assert root("/r3/42").target == 3
 

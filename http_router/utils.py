@@ -21,10 +21,10 @@ def always_true(_: TVObj) -> bool:
 
 
 VAR_RE = re.compile(r"^(?P<var>[a-zA-Z][_a-zA-Z0-9]*)(?::(?P<var_type>.+))?$")
-VAR_TYPES = {
+VAR_TYPES: dict[str, tuple[str, Callable]] = {
     "float": (r"\d+(\.\d+)?", float),
     "int": (r"\d+", int),
-    "path": (r".*", str),
+    "path": (r".*", identity),
     "str": (r"[^/]+", str),
     "uuid": (r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", UUID),
 }

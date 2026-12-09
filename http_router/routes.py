@@ -55,13 +55,42 @@ class RouteMatch:
 NO_MATCH = RouteMatch(False, False)
 
 
+def _is_float(value: str) -> bool:
+    left, dot, right = value.partition(".")
+    return left.isdecimal() and (not dot or right.isdecimal())
+
+
+def _simple_param(
+    path: str,
+    params: dict[str, Callable],
+) -> tuple[str, str, Callable, str] | None:
+    """Describe a one-parameter template that does not need the regex."""
+    start = path.find("{")
+    if start < 0 or path.count("{") != 1 or path.count("}") != 1:
+        return None
+    end = path.find("}", start + 1)
+    if end < 0:
+        return None
+    name = path[start + 1 : end]
+    converter = params.get(name)
+    if converter not in (str, int, float):
+        return None
+    prefix = path[:start]
+    suffix = path[end + 1 :]
+    if prefix and not prefix.endswith("/"):
+        return None
+    if suffix and not suffix.startswith("/"):
+        return None
+    return prefix, name, converter, suffix
+
+
 class Route:
     """Base class for static (non-parameterized) routes.
 
     Matches an exact path string against the request path and HTTP method.
     """
 
-    __slots__ = "hosts", "methods", "path", "target"
+    __slots__ = "has_hosts", "has_methods", "hosts", "methods", "path", "target"
 
     def __init__(
         self, path: str, methods: TMethods | None = None, target: Any = None,
@@ -75,6 +104,8 @@ class Route:
         :param target: Callable to invoke on match (or ``None``)
         """
         methods, hosts = prepare_route_params(methods, hosts)
+        self.has_methods = bool(methods)
+        self.has_hosts = bool(hosts)
         self.path = path
         self.methods = methods
         self.hosts = hosts
@@ -96,8 +127,8 @@ class Route:
         Returns a ``RouteMatch`` with the appropriate flags set.
         """
         return RouteMatch(
-            path == self.path and (not self.hosts or host in self.hosts),
-            not self.methods or (method in self.methods),
+            path == self.path and (not self.has_hosts or host in (self.hosts or ())),
+            not self.has_methods or (method in (self.methods or ())),
             self.target,
         )
 
@@ -109,7 +140,7 @@ class DynamicRoute(Route):
     as keyword arguments on ``RouteMatch.params``.
     """
 
-    __slots__ = "params", "pattern", "unquote"
+    __slots__ = "matcher", "params", "pattern", "simple", "unquote"
 
     def __init__(  # noqa: PLR0913
         self, path: TPath, methods: TMethods | None = None, target: Any = None,
@@ -135,25 +166,63 @@ class DynamicRoute(Route):
             if pattern is None:
                 raise ValueError(f"Invalid dynamic path: {path!r}")  # noqa: TRY003
         self.pattern = pattern
+        self.matcher = pattern.match
         self.params = params or {}
+        self.simple = _simple_param(path, self.params) if isinstance(path, str) else None
         self.unquote = unquote
         super(DynamicRoute, self).__init__(
             path,  # type: ignore[arg-type]
             methods=methods, hosts=hosts, target=target,
         )
 
+    def _match_simple(  # noqa: PLR0911
+        self, path: str,
+    ) -> dict[str, Any] | None:
+        """Match a one-parameter template without regex and groupdict."""
+        simple = self.simple
+        if simple is None:
+            return None
+        prefix, name, converter, suffix = simple
+        if prefix and not path.startswith(prefix):
+            return None
+        if suffix and not path.endswith(suffix):
+            return None
+        end = len(path) - len(suffix) if suffix else len(path)
+        value = path[len(prefix) : end]
+        if not value or "/" in value:
+            return None
+        if converter is str:
+            return {name: unquote(value) if self.unquote and "%" in value else value}
+        if converter is int:
+            if not value.isdecimal():
+                return None
+            return {name: int(value)}
+        if not _is_float(value):
+            return None
+        return {name: float(value)}
+
     def match(self, path: TStr, method: TStr, host: TStr | None = None) -> RouteMatch:
         """Check if this route matches using its regex pattern.
 
         Extracts captured URL segments into ``params`` on success.
         """
-        match = self.pattern.match(path)
-        if not (match and (not self.hosts or host in self.hosts)):
+        if self.has_hosts and host not in (self.hosts or ()):
+            return NO_MATCH
+
+        method_matches = not self.has_methods or (method in (self.methods or ()))
+        if self.simple is not None and not path.endswith("\n"):
+            params = self._match_simple(path)
+            if params is None:
+                return NO_MATCH
+            return RouteMatch(True, method_matches, self.target, MappingProxyType(params))
+
+        match = self.matcher(path)
+        if match is None:
             return NO_MATCH
 
         return RouteMatch(
             True,
-            not self.methods or (method in self.methods),
+            method_matches,
             self.target,
             MappingProxyType(
                 {
@@ -198,8 +267,8 @@ class PrefixedRoute(Route):
         """Check if the request path starts with this prefix."""
         prefix_matches = not self.path or path == self.path or path.startswith(self.path + "/")
         return RouteMatch(
-            prefix_matches and (not self.hosts or host in self.hosts),
-            not self.methods or (method in self.methods),
+            prefix_matches and (not self.has_hosts or host in (self.hosts or ())),
+            not self.has_methods or (method in (self.methods or ())),
             self.target,
         )
 

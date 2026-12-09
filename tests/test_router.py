@@ -80,6 +80,60 @@ def test_uuid_param_is_case_insensitive(router: Router):
     assert router(f"/u/{UUID_VALUE.upper()}").params == {"id": UUID(UUID_VALUE)}
 
 
+def test_simple_int_route_validates_the_raw_segment(router: Router):
+    router.route("/n/{id:int}")("n")
+
+    assert router("/n/42").params == {"id": 42}
+    assert router("/n/١٢").params == {"id": 12}
+    for bad in ("-42", "%34%32", "4.2", ""):
+        with pytest.raises(router.NotFoundError):
+            router(f"/n/{bad}")
+
+
+def test_simple_float_route_validates_the_raw_segment(router: Router):
+    router.route("/p/{value:float}")("p")
+
+    assert router("/p/4.2").params == {"value": 4.2}
+    assert router("/p/42").params == {"value": 42.0}
+    for bad in (".5", "4.", "1.2.3", "-4.2"):
+        with pytest.raises(router.NotFoundError):
+            router(f"/p/{bad}")
+
+
+def test_simple_route_matches_prefix_and_suffix(router: Router):
+    router.route("/a/{id}/b")("prefix-suffix")
+
+    assert router("/a/42/b").params == {"id": "42"}
+    with pytest.raises(router.NotFoundError):
+        router("/a/1/2/b")
+
+
+def test_simple_route_falls_back_for_trailing_newline(router: Router):
+    router.route("/s/{name}")("s")
+    router.route("/i/{id:int}")("i")
+
+    assert router("/s/42\n").params == {"name": "42\n"}
+    assert router("/i/42\n").params == {"id": 42}
+
+
+def test_simple_route_decodes_a_str_param_after_splitting(router: Router):
+    router.route("/s/{name}")("s")
+
+    assert router("/s/a%2Fb").params == {"name": "a/b"}
+
+
+def test_multi_parameter_route_falls_back_to_regex(router: Router):
+    router.route("/a/{x}/{y}")("xy")
+
+    assert router("/a/1/2").params == {"x": "1", "y": "2"}
+
+
+def test_path_converter_matches_slashes(router: Router):
+    router.route("/files/{name:path}")("file")
+
+    assert router("/files/a/b/c").params == {"name": "a/b/c"}
+
+
 def test_plain_route_falls_back_to_dynamic_route(router: Router):
     router.route("/items/foo", methods="post")("foo")
     router.route("/items/{item}")("item")
@@ -93,7 +147,7 @@ def test_dynamic_routes_are_indexed(router: Router):
     for i in range(50):
         router.route(f"/api/v1/r{i}/{{id}}/x")(str(i))
 
-    assert router.dynamic_index is not None
+    assert router.index_enabled
     assert router.dynamic_index["/api/v1/r49"]
     assert router("/api/v1/r49/42/x").target == "49"
     assert router("/api/v1/r49/42/x").params == {"id": "42"}
@@ -118,7 +172,7 @@ def test_dynamic_index_is_disabled_by_regex_route(router: Router):
     for i in range(4):
         router.route(f"/r{i}/{{id}}")(i)
 
-    assert router.dynamic_index is None
+    assert not router.index_enabled
     assert router("/r3/42").target == 3
     assert router("/x/42").target == "regex"
 
@@ -128,7 +182,7 @@ def test_dynamic_index_is_disabled_by_leading_parameter(router: Router):
     for i in range(4):
         router.route(f"/r{i}/{{id}}")(i)
 
-    assert router.dynamic_index is None
+    assert not router.index_enabled
     assert router("/42/x").target == "leading"
 
 
@@ -137,7 +191,7 @@ def test_dynamic_index_is_disabled_by_inline_parameter(router: Router):
     for i in range(4):
         router.route(f"/r{i}/{{id}}")(i)
 
-    assert router.dynamic_index is None
+    assert not router.index_enabled
     assert router("/x42").target == "inline"
 
 
@@ -145,7 +199,7 @@ def test_dynamic_index_supports_path_and_non_slash_routes(router: Router):
     for i in range(4):
         router.route(f"files{i}/{{name:path}}")("file")
 
-    assert router.dynamic_index is not None
+    assert router.index_enabled
     assert router("files3/a/b").params == {"name": "a/b"}
 
 
