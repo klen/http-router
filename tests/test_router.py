@@ -327,18 +327,6 @@ def test_router_reuses_failed_match(router: Router):
     assert router.match("/a", "GET") is router.match("/b", "GET")
 
 
-def test_call_and_match_share_the_cache(router: Router):
-    router.route("/x")("x")
-    before = router.match.cache_info()
-
-    router("/x")
-    after_call = router.match.cache_info()
-
-    assert after_call.misses == before.misses + 1
-    router.match("/x", "GET")
-    assert router.match.cache_info().hits == after_call.hits + 1
-
-
 def test_trailing_slash_matters_by_default(router: Router):
     router.route("/route1")("route1")
     router.route("/route2/")("route2")

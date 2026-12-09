@@ -138,8 +138,7 @@ Notes:
   shadow dynamic ones; trailing slashes are significant unless
   `trim_last_slash=True` (then stripped before matching); `hosts` are compared
   verbatim; mounted routers carry prefixes and propagate hosts; params are
-  unquoted unless `unquote_params=False`; `Router.match` is LRU-cached (1024
-  entries), so tests and benchmarks call `match.cache_clear()`.
+  unquoted unless `unquote_params=False`.
 - The Rust port (`rust/`, PyO3 + maturin) described in the local notes is not in
   the tree right now; do not add it unless the task explicitly asks.
 

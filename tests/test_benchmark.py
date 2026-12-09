@@ -35,7 +35,6 @@ def test_benchmark(router: Router, benchmark):
     paths = _populate(router)
 
     def do_work():
-        router.match.cache_clear()
         for path in paths:
             with suppress(router.InvalidMethodError):
                 assert router(path)
@@ -48,7 +47,6 @@ def test_benchmark_floor(router: Router):
     start = time.perf_counter()
 
     for _ in range(10):
-        router.match.cache_clear()
         for path in paths:
             with suppress(router.InvalidMethodError):
                 router(path)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from functools import lru_cache, partial
+from functools import partial
 from typing import TYPE_CHECKING, Any, Callable, ClassVar, Self
 
 from .exceptions import InvalidMethodError, NotFoundError, RouterError
@@ -159,13 +159,10 @@ class Router:
 
         return self
 
-    @lru_cache(maxsize=1024)  # noqa: B019
     def match(  # noqa: C901, PLR0912
         self, path: TStr, method: TStr, host: TStr | None = None,
     ) -> RouteMatch:
         """Search for a matching route by path, HTTP method and host.
-
-        Results are cached (1024 entries).
 
         :param path: URL path string
         :param method: HTTP method (upper-cased internally)

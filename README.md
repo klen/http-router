@@ -265,7 +265,7 @@ router("/users/42", "POST")       # InvalidMethodError (route only allows GET)
 | `RouterError` | Base class; also raised for rejected targets |
 
 If you want to check without raising, call `router.match(path, method)` — it returns
-a falsy `RouteMatch` instead. Results are cached (1024 entries).
+a falsy `RouteMatch` instead.
 
 ## API reference
 
@@ -295,7 +295,7 @@ ASGI server).
 
 ```python
 router(path, method="GET", host=None)          # resolve, or raise RouterError
-router.match(path, method, host)               # resolve, never raises (cached)
+router.match(path, method, host)               # resolve, never raises
 router.route(*paths, methods=None, hosts=None, **opts)     # decorator / registrar
 router.bind(target, *paths, methods=None, hosts=None, **opts)  # bind without a decorator
 router.routes()                                # all routes, sorted by path
