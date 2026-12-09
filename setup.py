@@ -26,6 +26,6 @@ print("*********************")
 setup(
     setup_requires=["wheel"],
     ext_modules=[]
-    if NO_EXTENSIONS or cythonize is None
+    if NO_EXTENSIONS
     else cythonize(["http_router/router.py", "http_router/routes.py"], language_level=3),
 )

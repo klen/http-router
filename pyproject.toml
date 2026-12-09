@@ -34,7 +34,7 @@ documentation = "https://github.com/klen/http-router"
 
 [project.optional-dependencies]
 tests = ["ruff", "pytest", "pytest-benchmark", "pytest-mypy; implementation_name == 'cpython'"]
-dev = ["bump2version", "pre-commit", "cython", "setuptools", "wheel"]
+dev = ["pre-commit", "cython", "setuptools", "wheel"]
 
 [tool.setuptools]
 packages = ['http_router']
@@ -58,16 +58,8 @@ regex = true
 addopts = "-xsv"
 testpaths = "tests"
 
-[tool.pylama]
-ignore = "D"
-
 [tool.mypy]
 packages = ["http_router"]
-
-[tool.black]
-line-length = 100
-target-version = ["py311"]
-preview = true
 
 [tool.ruff]
 line-length = 100
